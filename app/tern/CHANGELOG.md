@@ -50,6 +50,10 @@ versions (`src/changelog.rs`).
 
 - **Hibernate idle panes** could show the host's old setting after reconnecting
 
+#### macOS
+
+- Icons, SVGs and Mermaid diagrams were blank on Macs with Intel HD Graphics 530
+
 #### Windows
 
 - Windows could reopen across two displays with different scaling after a restart or update
