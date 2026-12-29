@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Hold and drag to select words in notes and code; lift your finger to open the editing menu.
 
+### Fixed
+
+- Paragraphs in a note flashed as boxes while you dragged a selection across them
+
 ## 1.0.6
 
 ### Added

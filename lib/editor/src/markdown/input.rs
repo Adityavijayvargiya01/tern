@@ -521,7 +521,13 @@ fn pointerup(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 				.pointer_move(ui, pos.x, pos.y, &mut ed.kit.views(&hooks));
 			ed.drain(ui, doc, &mut out);
 		}
-		if !ed.editor.pointer_up() || !lifted {
+		if !ed.editor.pointer_up() {
+			return false;
+		}
+		// The drag held back a block selection's look.
+		chrome::handle::paint_picked(ed, ui);
+		ed.dirty = true;
+		if !lifted {
 			return false;
 		}
 		let head = ed.editor.state().selection.head();
