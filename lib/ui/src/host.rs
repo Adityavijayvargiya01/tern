@@ -10,6 +10,20 @@ use crate::{
 	layout, paint, style,
 };
 
+/// How tall the finger target of a narrow control is
+/// ([`Document::widen_touch_target`](crate::Document::widen_touch_target)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchSpan {
+	/// As tall as the control, for one that spans what it controls (a
+	/// scrollbar).
+	Control,
+	/// As tall as the row of a control before its label (a check box): the
+	/// label's first block, every line of it, down to the label's next block or
+	/// through the item's bottom margin. A list nested in the label keeps its
+	/// own rows.
+	Row,
+}
+
 /// Minimum cross-axis size of a control that opts into wider finger targets.
 pub(crate) const TOUCH_TARGET_WIDTH: f32 = 44.0;
 

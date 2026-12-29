@@ -151,7 +151,7 @@ pub use frame::WorkTrace;
 pub use frame::{FlushTimes, Preferences, StartedFrame, Zoom, finish_layout_with};
 pub use host::{
 	HostCaps, HostConfig, HostPrefs, HostRequest, InputTuning, ScrollbarPolicy, SelectionHandles,
-	SwipeTuning,
+	SwipeTuning, TouchSpan,
 };
 pub use input::{
 	AccessibleText, BeforeInput, Blob, CARET_BLINK_TIMEOUT_MS, CaretAnimation, Code, CopyMarks,

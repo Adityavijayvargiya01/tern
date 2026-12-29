@@ -814,14 +814,19 @@ fn tablet_touch_targets_scroll_and_toggle_markdown_without_overlapping_text() {
 		ui.rect_now(ui.query_all(selector).expect("selector")[0])
 			.raw()
 	};
-	let box_rect = rect(&mut session, first);
-	let miss = Vec2::new(box_rect.x - 12.0, box_rect.center().y);
-	let text = rect(&mut session, ".mde .task:first-child .li-t");
+	let laptop = rect(&mut session, first);
+	// Beside the box and below it, in the gap above the next task.
+	let gutter = |ink: Rect| Vec2::new(ink.x - 12.0, ink.bottom() + 4.0);
+	let miss = gutter(laptop);
 	tap_at(&mut session, miss.x, miss.y);
 	checked(&mut session, first, false);
 
 	run(&mut session, "tablet-posture on");
-	assert_eq!(rect(&mut session, first), box_rect, "the ink stays put");
+	// The posture may move the page (a taller title bar), not resize the box.
+	let box_rect = rect(&mut session, first);
+	let miss = gutter(box_rect);
+	let text = rect(&mut session, ".mde .task:first-child .li-t");
+	assert_eq!((box_rect.w, box_rect.h), (laptop.w, laptop.h), "the ink keeps its size");
 	tap_at(&mut session, text.x + 5.0, box_rect.center().y);
 	checked(&mut session, first, false);
 
@@ -851,6 +856,7 @@ fn tablet_touch_targets_scroll_and_toggle_markdown_without_overlapping_text() {
 	checked(&mut session, first, true);
 	checked(&mut session, second, false);
 	run(&mut session, "tablet-posture off");
+	let miss = gutter(rect(&mut session, first));
 	tap_at(&mut session, miss.x, miss.y);
 	checked(&mut session, first, true);
 	run(&mut session, "file save");

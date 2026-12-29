@@ -15,14 +15,14 @@ use stencil_math::Vec2;
 use super::{
 	convert, geometry,
 	look::Look,
-	order::{Extent, Item, NO_CLIP, Plan, Span},
+	order::{Extent, Geo, Item, NO_CLIP, Plan, Span},
 	plan,
 };
 use crate::{
 	Atom, Document, NodeId,
 	css::{Keyword, Property},
 	gfx,
-	host::TOUCH_TARGET_WIDTH,
+	host::{TOUCH_TARGET_WIDTH, TouchSpan},
 	layout,
 };
 
@@ -384,6 +384,42 @@ fn collect_visits(plan: &Plan, from: usize, to: usize, out: &mut Vec<Visit>) {
 	}
 }
 
+/// The row a control stands before ([`TouchSpan::Row`]).
+struct Row {
+	/// Its edges, from the control's border-box top.
+	top:          f32,
+	bottom:       f32,
+	/// The label lies left of the control, as in a right-to-left list.
+	label_before: bool,
+}
+
+impl Row {
+	/// The row of `control`, whose label is the next box beside it; `None`
+	/// without one.
+	fn of(doc: &Document, control: NodeId) -> Option<Self> {
+		let boxed = |&n: &NodeId| doc.node(n).layout.has_box;
+		let item = doc.parent(control)?;
+		let label = doc
+			.children(item)
+			.iter()
+			.copied()
+			.skip_while(|&n| n != control)
+			.skip(1)
+			.find(boxed)?;
+		let [at, holder, l] = [control, item, label].map(|n| &doc.node(n).layout);
+		let mut blocks = doc.children(label).iter().copied().filter(boxed);
+		let first = blocks.next().map_or(0.0, |n| doc.node(n).layout.y);
+		let bottom = blocks
+			.next()
+			.map_or(holder.height + holder.margin.bottom, |n| l.y + doc.node(n).layout.y);
+		Some(Self {
+			top:          l.y + first - at.y,
+			bottom:       bottom - at.y,
+			label_before: l.x < at.x,
+		})
+	}
+}
+
 /// One hit test over a paint order: its point, and what it met so far.
 struct Probe<'a> {
 	doc:         &'a Document,
@@ -621,6 +657,29 @@ impl<'a> Probe<'a> {
 		Hits { pointer: None, wheel: self.wheel }
 	}
 
+	/// Whether the point, `p` in the space of `geo`, presses `node` through its
+	/// wide finger target ([`Document::widen_touch_target`]).
+	fn touches(&self, node: NodeId, geo: &Geo, p: Vec2) -> bool {
+		let doc = self.doc;
+		let Some(span) = doc.node(node).touch_span.filter(|_| self.touch_width > 0.0) else {
+			return false;
+		};
+		let ink = geo.border.local().raw();
+		let row = match span {
+			TouchSpan::Control => None,
+			TouchSpan::Row => Row::of(doc, node),
+		};
+		let (top, bottom) = row.as_ref().map_or((ink.y, ink.bottom()), |row| {
+			((geo.origin.y + row.top).min(ink.y), (geo.origin.y + row.bottom).max(ink.bottom()))
+		});
+		let across = if row.is_some_and(|row| row.label_before) {
+			ink.x..ink.x + self.touch_width
+		} else {
+			ink.right() - self.touch_width..ink.right()
+		};
+		across.contains(&p.x) && (top..bottom).contains(&p.y) && takes_pointer(doc, node)
+	}
+
 	/// Whether the point may hit box item `at` (at geometry `geo`) or a box
 	/// of its run: they share its space and its clips (a box paints inside
 	/// the clips of the boxes above it), and its [`Extent`] bounds them.
@@ -637,10 +696,17 @@ impl<'a> Probe<'a> {
 		if !self.clipped_in(g.clip) {
 			return false;
 		}
+		// A row reaches past its control by any height.
+		if self.touch_width > 0.0
+			&& let Item::Box { node, .. } = plan.items[at]
+			&& doc.node(node).touch_span.is_some()
+		{
+			return true;
+		}
 		let span = extent(doc, plan, at).rect;
 		let (x, y) = (g.origin.x, g.origin.y);
-		let slack = SLACK + DRIFT * x.abs().max(y.abs());
-		!(p.x < x + span.lo.x - slack - self.touch_width
+		let slack = SLACK + DRIFT * x.abs().max(y.abs()) + self.touch_width;
+		!(p.x < x + span.lo.x - slack
 			|| p.x > x + span.hi.x + slack
 			|| p.y < y + span.lo.y - slack
 			|| p.y > y + span.hi.y + slack)
@@ -662,15 +728,8 @@ impl<'a> Probe<'a> {
 			return None;
 		}
 		let n = doc.node(node);
-		if self.touch_width > 0.0 && n.wide_touch_target {
-			let border = geo.border.local().raw();
-			if p.x >= border.right() - self.touch_width
-				&& p.x < border.x
-				&& (border.y..border.bottom()).contains(&p.y)
-				&& takes_pointer(doc, node)
-			{
-				return Some(Hits::at(node, self.wheel));
-			}
+		if self.touches(node, &geo, p) {
+			return Some(Hits::at(node, self.wheel));
 		}
 		let svg = n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed);
 		// Only `svg` shapes and inline content hit outside the border box:
@@ -934,11 +993,12 @@ pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<Vec2> {
 }
 
 impl Document {
-	/// Lets a narrow control take finger presses to its left up to the host's
-	/// wide target size. Keeps the vertical span so adjacent rows don't overlap.
-	/// Only takes effect while [`Self::set_wide_touch_targets`] is on.
-	pub fn widen_touch_target(&mut self, node: NodeId) {
-		self.node_mut(node).wide_touch_target = true;
+	/// Lets a narrow control take finger presses beside it, up to the host's
+	/// wide target size and as tall as `span`: to its left, or on the side away
+	/// from its label. Only takes effect while [`Self::set_wide_touch_targets`]
+	/// is on.
+	pub fn widen_touch_target(&mut self, node: NodeId, span: TouchSpan) {
+		self.node_mut(node).touch_span = Some(span);
 	}
 
 	/// Topmost element at viewport point `(x, y)` (`elementFromPoint`), for
